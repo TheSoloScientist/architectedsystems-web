@@ -1,0 +1,21 @@
+{
+  "company": {
+    "name": "Architected Systems (Pty) Ltd",
+    "short": "Architected Systems",
+    "status": "Private company, incorporated in South Africa",
+    "regNo": "2026/210118/07",
+    "registeredWith": "Companies and Intellectual Property Commission (CIPC), South Africa",
+    "address": "Frieda Street, Centurion, Gauteng, 0157, South Africa",
+    "directors": "Masekela M. T",
+    "informationOfficer": "Masekela M. T",
+    "phone": "",
+    "accounts": "accounts@architectedsystems.co.za",
+    "privacy": "privacy@architectedsystems.co.za",
+    "website": "architectedsystems.co.za",
+    "clinicops": "https://clinicops.co.za"
+  },
+  "legal": {
+    "version": "1.0",
+    "effective": "23 December 2026"
+  }
+}

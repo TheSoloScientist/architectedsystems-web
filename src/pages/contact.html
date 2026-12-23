@@ -1,0 +1,45 @@
+---
+{"path": "/contact", "title": "Contact", "crumb": "Contact",
+ "description": "Contact Architected Systems: book a 15-minute call, ask for a call back, write to us by topic, or join a pilot. Every enquiry reaches a person.",
+ "eyebrow": "Contact", "icon": "message",
+ "h1": "Talk to a person, <em>the way that suits you.</em>",
+ "lead": "Book 15 minutes, ask us to call you back, or write to us. Choose a topic and your message goes to the right desk. We answer within one working day.",
+ "reason": "Contact page",
+ "questions": ["Which way of contacting you is quickest?", "Can we meet in person?", "I'm a medical practice. Where do I go?", "How do I make a privacy request?"],
+ "cta": false}
+---
+<section class="section"><div class="wrap">
+<div class="grid g4">
+<div class="card"><div class="top"><span class="ibox">{{icon:calendar}}</span></div><h3>Book a 15-minute call</h3><p>Pick a time; video or phone. You get a calendar entry straight away.</p><div class="foot"><button type="button" class="btn btn-primary btn-sm" data-book="Contact page">Book a time</button></div></div>
+<div class="card"><div class="top"><span class="ibox">{{icon:phone}}</span></div><h3>Call me back</h3><p>Leave a number and a good time, and we call you on a working day.</p><div class="foot"><button type="button" class="btn btn-outline btn-sm" data-callback="Contact page">Ask for a call</button></div></div>
+<div class="card"><div class="top"><span class="ibox">{{icon:mail}}</span></div><h3>Write to us</h3><p>Choose a topic so it reaches the right desk. Answered within one working day.</p><div class="foot"><button type="button" class="btn btn-outline btn-sm" data-contact="other">Write a message</button></div></div>
+<div class="card"><div class="top"><span class="ibox">{{icon:sparkles}}</span></div><h3>Join a pilot</h3><p>For financial advisers, attorneys and veterinary practices.</p><div class="foot"><button type="button" class="btn btn-outline btn-sm" data-pilot>Join the list</button></div></div>
+</div></div></section>
+
+<section class="section muted"><div class="wrap">
+<p class="eyebrow">Topics</p>
+<h2>Writing to us? Pick the topic that fits</h2>
+<p class="intro">Each topic goes to the right desk with its own subject line, so nothing waits in the wrong inbox.</p>
+<div class="body grid g3">
+<button type="button" class="way" data-contact="meeting"><span class="ibox">{{icon:calendar}}</span><span><b>A meeting</b><small>Something longer than 15 minutes</small></span>{{icon:chevron}}</button>
+<button type="button" class="way" data-contact="products"><span class="ibox">{{icon:layers}}</span><span><b>Our products</b><small>What we have and what's next</small></span>{{icon:chevron}}</button>
+<button type="button" class="way" data-contact="clinicops"><span class="ibox teal">{{icon:stethoscope}}</span><span><b>ClinicOps for my practice</b><small>We'll put you in touch with ClinicOps</small></span>{{icon:chevron}}</button>
+<button type="button" class="way" data-contact="build"><span class="ibox">{{icon:hammer}}</span><span><b>Build with us</b><small>A product for your industry</small></span>{{icon:chevron}}</button>
+<button type="button" class="way" data-contact="partners"><span class="ibox">{{icon:handshake}}</span><span><b>Partnerships</b><small>Bureaus, IT providers, consultants</small></span>{{icon:chevron}}</button>
+<button type="button" class="way" data-contact="accounts"><span class="ibox">{{icon:file}}</span><span><b>Accounts and invoices</b><small>For clients and suppliers</small></span>{{icon:chevron}}</button>
+<button type="button" class="way" data-contact="privacy"><span class="ibox">{{icon:shield}}</span><span><b>A privacy or PAIA request</b><small>Answered within 30 days</small></span>{{icon:chevron}}</button>
+<button type="button" class="way" data-contact="media"><span class="ibox">{{icon:message}}</span><span><b>Media</b><small>Interviews and comment</small></span>{{icon:chevron}}</button>
+<button type="button" class="way" data-contact="other"><span class="ibox">{{icon:info}}</span><span><b>Something else</b><small>Anything not listed</small></span>{{icon:chevron}}</button>
+</div></div></section>
+
+<section class="section"><div class="wrap grid split">
+<div><p class="eyebrow">Email and address</p><h2>Or reach us directly</h2>
+<p class="intro">We use two role addresses, so your message is never stuck in one person's inbox.</p></div>
+<dl class="facts">
+<div><dt>General and accounts</dt><dd><a href="mailto:{{company.accounts}}">{{company.accounts}}</a></dd></div>
+<div><dt>Privacy and PAIA</dt><dd><a href="mailto:{{company.privacy}}">{{company.privacy}}</a></dd></div>
+<div><dt>Telephone</dt><dd>{{phoneLine}}</dd></div>
+<div><dt>Address</dt><dd>{{company.address}}</dd></div>
+<div><dt>Hours</dt><dd>Monday to Friday, 08:00 to 17:00, except public holidays</dd></div>
+</dl>
+</div></section>

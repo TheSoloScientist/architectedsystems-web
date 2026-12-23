@@ -1,0 +1,14 @@
+{
+  "name": "architectedsystems-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "python3 build.py --check",
+    "dev": "python3 build.py && wrangler dev",
+    "test": "node --test tests/api.test.mjs",
+    "deploy": "python3 build.py --check && wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4"
+  }
+}
