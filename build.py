@@ -292,6 +292,7 @@ def build():
     for f in ("site.css", "site.js", "favicon.svg", "apple-touch-icon.png", "icon-512.png"):
         shutil.copy(SRC / "assets" / f, OUT / "assets" / f)
     shutil.copy(SRC / "assets" / "favicon.ico", OUT / "favicon.ico")
+    shutil.copy(SRC / "admin.html", OUT / "admin.html")      # the owner's lists: behind the sign-in, never indexed
     pages = []
     for p in sorted((SRC / "pages").glob("*.html")):
         m, body = parse(p)
@@ -301,7 +302,7 @@ def build():
         pages.append(m)
     urls = "".join(f"<url><loc>{ORIGIN}{'' if m['path'] == '/' else m['path']}</loc></url>" for m in pages if m["path"] != "/404" and not m.get("noindex"))
     (OUT / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>\n')
-    (OUT / "robots.txt").write_text(f"User-agent: *\nDisallow: /api/\nSitemap: {ORIGIN}/sitemap.xml\n")
+    (OUT / "robots.txt").write_text(f"User-agent: *\nDisallow: /api/\nDisallow: /admin\nSitemap: {ORIGIN}/sitemap.xml\n")
     (OUT / "_headers").write_text(HEADERS)
     (OUT / "_redirects").write_text(REDIRECTS)
     return pages
@@ -318,6 +319,9 @@ HEADERS = """/*
   Cache-Control: public, max-age=86400
 /assets/fonts/*
   Cache-Control: public, max-age=31536000, immutable
+/admin
+  X-Robots-Tag: noindex, nofollow
+  Cache-Control: no-store
 """
 
 # the current live site's pages, so old links and search results land on the new ones
@@ -340,14 +344,17 @@ def check(pages):
         for w in BANNED:
             if re.search(rf"\b{re.escape(w)}\b", low):
                 problems.append(f"{f.name}: names '{w}'")
+        private = f.name == "admin.html"     # the owner's lists: banned words and links still checked; no public footer
         for h in re.findall(r'href="(/[^"#?]*)', s):
+            if private and h.startswith("/api/admin/"):
+                continue
             if h.startswith("/assets/") or h in ("/favicon.ico",):
                 if not (OUT / h.lstrip("/")).exists():
                     problems.append(f"{f.name}: missing file {h}")
             elif h not in paths:
                 problems.append(f"{f.name}: broken link {h}")
         for need in (C["regNo"], "site-footer", C["accounts"]):
-            if need not in s:
+            if need not in s and not private:
                 problems.append(f"{f.name}: lacks {need}")
         if re.search(r"\{\{|\}\}", visible):
             problems.append(f"{f.name}: an unfilled value")

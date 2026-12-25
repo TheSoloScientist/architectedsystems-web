@@ -20,6 +20,7 @@ create table if not exists enquiries (
   updates       integer not null default 0,     -- agreed to occasional news
   notified      integer not null default 0,     -- the owner's email went
   notified_at   text,                           -- pilot list: when they were told their pilot opened
+  cal_uid       text,                           -- meeting: the booking calendar's id, when booked there too
   created_at    text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 create unique index if not exists one_booking_per_slot on enquiries (slot_start) where kind = 'meeting' and status = 'booked';

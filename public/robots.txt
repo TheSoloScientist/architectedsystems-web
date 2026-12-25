@@ -1,3 +1,4 @@
 User-agent: *
 Disallow: /api/
+Disallow: /admin
 Sitemap: https://architectedsystems.co.za/sitemap.xml

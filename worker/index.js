@@ -4,6 +4,10 @@
 //   POST /api/enquiry   a booking, call-back, message or pilot sign-up: checked, kept in D1, emailed to the owner with
 //                       its topic in the subject (Reply goes straight to the visitor)
 //   POST /api/opt-out   stop marketing contact: only a one-way code of the address is kept
+//   /api/admin/*        the owner's lists (meetings, call-backs, messages, the pilot list): only with a valid sign-in
+//                       token from the Access application in front of /admin and /api/admin (checked here as well)
+// With CAL_USERNAME and CAL_EVENT_SLUG set, call times come from the owner's booking calendar and a booking is made there
+// too (the visitor gets the calendar's invitation with its video link); without them, the times in MEETING_TIMES.
 // Every hour it retries emails that failed and deletes what the privacy policy says it no longer keeps.
 
 const SAST = 2 * 60;                     // South Africa has no daylight saving: UTC+2 all year
@@ -37,6 +41,7 @@ export default {
       if (url.pathname === "/api/slots" && request.method === "GET") return json({ ok: true, tz: "Africa/Johannesburg", days: await openDays(env) }, 200, "no-store");
       if (url.pathname === "/api/enquiry" && request.method === "POST") return await enquiry(request, env, ctx);
       if (url.pathname === "/api/opt-out" && request.method === "POST") return await optOut(request, env, ctx);
+      if (url.pathname.startsWith("/api/admin/")) return await admin(request, env, url);
       return json({ ok: false, error: "Not found." }, 404);
     } catch (e) {
       if (e instanceof Refusal) return json({ ok: false, error: e.message }, e.status);
@@ -91,6 +96,45 @@ function settings(env) {
 /** The UTC instant of a SAST date and time. */
 const sastToUtc = (date, time) => new Date(Date.parse(`${date}T${time}:00Z`) - SAST * 60_000);
 
+// ---- the booking calendar (optional) -------------------------------------------------------------------------------------
+export const calOn = (env) => !!(env.CAL_USERNAME && env.CAL_EVENT_SLUG);
+const calBase = (env) => String(env.CAL_API_URL || "https://api.cal.com").replace(/\/$/, "");
+const calHeaders = (env, version) => ({ "cal-api-version": version, "content-type": "application/json",
+  ...(env.CAL_API_KEY ? { authorization: `Bearer ${env.CAL_API_KEY}` } : {}) });
+
+/** Free starts (UTC ISO) on the calendar's event between two instants, or null when the calendar can't be reached. */
+async function calSlots(env, from, to) {
+  const u = new URL(`${calBase(env)}/v2/slots`);
+  for (const [k, v] of Object.entries({ username: env.CAL_USERNAME, eventTypeSlug: env.CAL_EVENT_SLUG, start: from.toISOString(),
+    end: to.toISOString(), timeZone: "Africa/Johannesburg" })) u.searchParams.set(k, v);
+  try {
+    const r = await fetch(u, { headers: calHeaders(env, "2024-09-04"), signal: AbortSignal.timeout(8000) });
+    if (!r.ok) { console.error("calendar slots", r.status, (await r.text()).slice(0, 200)); return null; }
+    const data = (await r.json())?.data || {};
+    const out = [];
+    for (const day of Object.values(data)) for (const slot of day || []) {
+      const t = Date.parse(typeof slot === "string" ? slot : slot.start || slot.time);
+      if (!Number.isNaN(t)) out.push(new Date(t).toISOString());
+    }
+    return out.sort();
+  } catch (err) { console.error("calendar slots unreachable", err && err.message || err); return null; }
+}
+
+/** Books the time on the calendar. Returns its uid, or throws a 409 Refusal when the time was taken there. */
+async function calBook(env, e) {
+  const body = { start: e.slotStart, eventTypeSlug: env.CAL_EVENT_SLUG, username: env.CAL_USERNAME,
+    attendee: { name: e.name, email: e.email, timeZone: "Africa/Johannesburg", language: "en" },
+    metadata: { ref: e.ref, company: e.company.slice(0, 200), topic: e.topic.slice(0, 200) } };
+  const r = await fetch(`${calBase(env)}/v2/bookings`, { method: "POST", headers: calHeaders(env, env.CAL_BOOKING_API_VERSION || "2024-08-13"),
+    body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
+  const text = await r.text();
+  if (r.status === 409 || /not available|already has booking/i.test(text)) throw new Refusal("That time was just taken. Please pick another.", 409);
+  if (!r.ok) throw new Error(`calendar booking ${r.status}: ${text.slice(0, 200)}`);
+  let d = {}; try { d = JSON.parse(text).data || {}; } catch { /* keep {} */ }
+  if (Array.isArray(d)) d = d[0] || {};
+  return String(d.uid || "");
+}
+
 export async function openDays(env, now = new Date()) {
   const s = settings(env);
   const first = new Date(now.getTime() + SAST * 60_000);           // today, in SAST
@@ -102,6 +146,23 @@ export async function openDays(env, now = new Date()) {
   for (const r of rows.results || []) taken.add(r.slot_start);
   const hol = new Map();
   const out = [];
+  if (calOn(env)) {
+    // The calendar knows the owner's real availability (and holidays they've blocked); keep the notice, the window and
+    // CLOSED_DATES on top. If it can't be reached, the times below are offered and the owner is told in the email.
+    const starts = await calSlots(env, new Date(earliest), new Date(end.getTime() - SAST * 60_000));
+    if (starts) {
+      const byDate = new Map();
+      for (const iso of starts) {
+        const at = Date.parse(iso);
+        if (at < earliest || taken.has(iso)) continue;
+        const local = new Date(at + SAST * 60_000), date = ymd(local);
+        if (s.closed.has(date)) continue;
+        if (!byDate.has(date)) byDate.set(date, { date, weekday: WEEKDAY[local.getUTCDay()], day: String(local.getUTCDate()), month: MONTH[local.getUTCMonth()], times: [], cal: true });
+        byDate.get(date).times.push(`${pad(local.getUTCHours())}:${pad(local.getUTCMinutes())}`);
+      }
+      return [...byDate.values()].sort((x, y) => x.date.localeCompare(y.date));
+    }
+  }
   for (let t = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), first.getUTCDate())); t < end; t = new Date(t.getTime() + 86_400_000)) {
     const date = ymd(t), y = t.getUTCFullYear();
     if (!hol.has(y)) hol.set(y, holidays(y));
@@ -218,15 +279,21 @@ async function enquiry(request, env, ctx) {
     e.slotStart = start.toISOString();
     e.slotEnd = new Date(start.getTime() + CALL_MINUTES * 60_000).toISOString();
     e.slotLabel = `${day.weekday} ${day.day} ${day.month} at ${time}`;
+    e.fromCal = !!day.cal;
   }
 
   await rateLimit(env, ip);
   const ref = newRef();
+  e.calUid = ""; e.calError = "";
+  if (e.fromCal) {
+    try { e.calUid = await calBook(env, { ...e, ref }); }
+    catch (err) { if (err instanceof Refusal) throw err; e.calError = String(err && err.message || err).slice(0, 300); console.error("calendar booking failed; kept here", ref, e.calError); }
+  } else if (kind === "meeting" && calOn(env)) e.calError = "the calendar couldn't be reached when the visitor picked the time";
   try {
     await env.DB.prepare(`insert into enquiries (ref, kind, topic, page, name, email, phone, company, message, profession, size, callback_when,
-        slot_start, slot_end, status, consent, updates) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`)
+        slot_start, slot_end, status, consent, updates, cal_uid) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`)
       .bind(ref, kind, e.topic, e.page, e.name, e.email || null, e.phone || null, e.company || null, e.message || null, e.profession || null,
-        e.size, e.when || null, e.slotStart, e.slotEnd, kind === "meeting" ? "booked" : "new", e.updates ? 1 : 0).run();
+        e.size, e.when || null, e.slotStart, e.slotEnd, kind === "meeting" ? "booked" : "new", e.updates ? 1 : 0, e.calUid || null).run();
   } catch (err) {
     if (/UNIQUE/i.test(String(err && err.message))) throw new Refusal("That time was just taken. Please pick another.", 409);
     throw err;
@@ -280,7 +347,8 @@ function bodyFor(e) {
     + (e.message ? `\nMessage:\n${e.message}\n` : "")
     + `\nSent from ${e.page || "the website"} at ${e.created}.\n`
     + `Consent to be answered: yes. News about products: ${e.updates ? "yes" : "no"}.\n`
-    + (e.kind === "meeting" ? "\nThe invitation is attached: open it, add it to your calendar with a video link and save, so the visitor gets the invitation.\n" : "")
+    + (e.kind === "meeting" && e.calUid ? "\nBooked in your calendar: the visitor has its invitation with the video link.\n" : "")
+    + (e.kind === "meeting" && !e.calUid ? `\n${e.calError ? `Your booking calendar didn't take it (${e.calError}): ` : ""}The invitation is attached: open it, add it to your calendar with a video link and save, so the visitor gets the invitation.\n` : "")
     + (e.topic === "privacy" ? "\nThis is a privacy or PAIA request: POPIA and PAIA give 30 days to answer. Confirm who they are before sharing personal information.\n" : "")
     + (e.email ? "\nReply to this email to answer them directly.\n" : "\nNo email given: answer by phone.\n");
 }
@@ -306,7 +374,7 @@ async function send(env, { subject, text, replyTo, to, attachments }) {
 async function notify(env, e) {
   try {
     const from = need(env, "MAIL_FROM");
-    const attachments = e.kind === "meeting" ? [{ content: new TextEncoder().encode(invite(e, from)), filename: "invite.ics", type: "text/calendar", disposition: "attachment" }] : undefined;
+    const attachments = e.kind === "meeting" && !e.calUid ? [{ content: new TextEncoder().encode(invite(e, from)), filename: "invite.ics", type: "text/calendar", disposition: "attachment" }] : undefined;
     await send(env, { subject: subjectFor(e), text: bodyFor(e), replyTo: e.email ? { email: e.email, name: e.name } : undefined, attachments });
     await env.DB.prepare("update enquiries set notified = 1 where ref = ?").bind(e.ref).run();
   } catch (err) {
@@ -350,8 +418,114 @@ async function housekeeping(env) {
     await notify(env, {
       kind: r.kind, ref: r.ref, topic: r.topic, page: r.page, name: r.name, email: r.email || "", phone: r.phone || "", company: r.company || "",
       message: r.message || "", profession: r.profession || "", size: r.size, when: r.callback_when || "", updates: !!r.updates, created: r.created_at,
-      slotStart: r.slot_start, slotEnd: r.slot_end,
+      slotStart: r.slot_start, slotEnd: r.slot_end, calUid: r.cal_uid || "",
       slotLabel: sast ? `${WEEKDAY[sast.getUTCDay()]} ${sast.getUTCDate()} ${MONTH[sast.getUTCMonth()]} at ${pad(sast.getUTCHours())}:${pad(sast.getUTCMinutes())}` : "",
     });
   }
+}
+
+// ---- /api/admin: the owner's lists ------------------------------------------------------------------------------------------
+// The Access application in front of /admin and /api/admin signs every request it lets through (Cf-Access-Jwt-Assertion).
+// The token is checked here as well: its RS256 signature against the team's published keys, its expiry, issuer and
+// audience. Without CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD set, the lists stay closed.
+const b64url = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (s.length % 4)) % 4)), (c) => c.charCodeAt(0));
+const accessKeys = { team: "", at: 0, keys: new Map() };
+
+async function accessKey(env, team, kid) {
+  const fresh = accessKeys.team === team && Date.now() - accessKeys.at < 6 * 3600_000;
+  if (fresh && accessKeys.keys.has(kid)) return accessKeys.keys.get(kid);
+  if (fresh && Date.now() - accessKeys.at < 300_000) return null;
+  const r = await fetch(env.CF_ACCESS_CERTS_URL || `https://${team}/cdn-cgi/access/certs`, { signal: AbortSignal.timeout(8000) }).catch(() => null);
+  if (!r || !r.ok) return accessKeys.team === team ? accessKeys.keys.get(kid) || null : null;
+  const keys = new Map();
+  for (const k of (await r.json().catch(() => ({}))).keys || []) {
+    if (k.kty !== "RSA" || !k.kid) continue;
+    try { keys.set(k.kid, await crypto.subtle.importKey("jwk", { kty: "RSA", n: k.n, e: k.e, alg: "RS256", ext: true }, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"])); }
+    catch { /* skip a key we can't read */ }
+  }
+  Object.assign(accessKeys, { team, at: Date.now(), keys });
+  return keys.get(kid) || null;
+}
+
+/** The signed-in person's email when the request carries a valid Access token for one of our Access applications. */
+export async function accessUser(request, env) {
+  const team = String(env.CF_ACCESS_TEAM_DOMAIN || "").replace(/^https:\/\//, "").replace(/\/$/, "");
+  const auds = String(env.CF_ACCESS_AUD || "").split(",").map((x) => x.trim()).filter(Boolean);
+  if (!team || !auds.length) throw new Refusal("The owner's lists aren't switched on yet (CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD).", 503);
+  const token = request.headers.get("cf-access-jwt-assertion") || "";
+  const parts = token.split(".");
+  if (parts.length !== 3) throw new Refusal("Sign in first.", 403);
+  let header, claims;
+  try { header = JSON.parse(new TextDecoder().decode(b64url(parts[0]))); claims = JSON.parse(new TextDecoder().decode(b64url(parts[1]))); }
+  catch { throw new Refusal("Sign in first.", 403); }
+  if (header.alg !== "RS256") throw new Refusal("Sign in first.", 403);
+  const key = await accessKey(env, team, String(header.kid || ""));
+  const ok = key && await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, b64url(parts[2]), new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
+  const now = Date.now() / 1000, aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  if (!ok || !(Number(claims.exp) > now - 60) || Number(claims.nbf || 0) > now + 60 || claims.iss !== `https://${team}` || !aud.some((a) => auds.includes(a)))
+    throw new Refusal("Sign in first.", 403);
+  return String(claims.email || claims.common_name || "owner");
+}
+
+const LIST_KINDS = ["meeting", "callback", "message", "pilot"];
+const COLUMNS = "ref, kind, topic, page, name, email, phone, company, message, profession, size, callback_when, slot_start, slot_end, status, updates, notified_at, cal_uid, created_at";
+const csvCell = (v) => { const t = String(v ?? ""); const safe = /^[=+\-@\t\r]/.test(t) ? `'${t}` : t; return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe; };
+
+async function admin(request, env, url) {
+  const who = await accessUser(request, env);
+  const path = url.pathname.slice("/api/admin/".length);
+  if (path === "overview" && request.method === "GET") {
+    const now = new Date().toISOString();
+    const one = async (sql, ...b) => (await env.DB.prepare(sql).bind(...b).first())?.n ?? 0;
+    const pilots = await env.DB.prepare("select profession, count(*) as n, sum(case when notified_at is null then 0 else 1 end) as told from enquiries where kind = 'pilot' group by profession").all();
+    return json({ ok: true, who, calendar: calOn(env), counts: {
+      meetings: await one("select count(*) as n from enquiries where kind = 'meeting' and status = 'booked' and slot_start >= ?", now),
+      callbacks: await one("select count(*) as n from enquiries where kind = 'callback' and status = 'new'"),
+      messages: await one("select count(*) as n from enquiries where kind = 'message' and status = 'new'"),
+      privacy: await one("select count(*) as n from enquiries where kind = 'message' and topic = 'privacy' and status = 'new'"),
+      pilot: await one("select count(*) as n from enquiries where kind = 'pilot'"),
+      optOuts: await one("select count(*) as n from opt_outs"),
+    }, pilots: (pilots.results || []).map((r) => ({ profession: r.profession, label: PROFESSIONS[r.profession] || r.profession, n: r.n, told: r.told })) });
+  }
+  if (path === "enquiries" && request.method === "GET") {
+    const kind = url.searchParams.get("kind") || "";
+    if (!LIST_KINDS.includes(kind)) throw new Refusal("Choose a list.");
+    const order = kind === "meeting" ? "slot_start desc" : "created_at desc";
+    const rows = await env.DB.prepare(`select ${COLUMNS} from enquiries where kind = ? order by ${order} limit 300`).bind(kind).all();
+    return json({ ok: true, rows: rows.results || [] });
+  }
+  if (path === "pilot.csv" && request.method === "GET") {
+    const prof = url.searchParams.get("profession") || "";
+    const rows = await env.DB.prepare(`select name, email, phone, company, profession, size, updates, created_at, notified_at from enquiries
+      where kind = 'pilot' and (? = '' or profession = ?) order by created_at`).bind(prof, prof).all();
+    const head = ["name", "email", "phone", "company", "profession", "size", "news", "joined", "told"];
+    const body = (rows.results || []).map((r) => [r.name, r.email, r.phone, r.company, PROFESSIONS[r.profession] || r.profession, r.size, r.updates ? "yes" : "no", r.created_at, r.notified_at].map(csvCell).join(","));
+    return new Response([head.join(","), ...body].join("\r\n") + "\r\n", { headers: { "content-type": "text/csv; charset=utf-8", "cache-control": "no-store",
+      "content-disposition": `attachment; filename="pilot-list${prof ? `-${prof}` : ""}.csv"`, "x-content-type-options": "nosniff" } });
+  }
+  const m = path.match(/^enquiries\/(AS-[A-Z2-9]{6})$/);
+  if (m && request.method === "POST") {
+    const b = await readBody(request);
+    const row = await env.DB.prepare(`select ${COLUMNS} from enquiries where ref = ?`).bind(m[1]).first();
+    if (!row) throw new Refusal("Not found.", 404);
+    let calCancelled = false;
+    if (b.notified === true) {
+      if (row.kind !== "pilot") throw new Refusal("Only the pilot list is marked as told.");
+      await env.DB.prepare("update enquiries set notified_at = coalesce(notified_at, ?) where ref = ?").bind(new Date().toISOString(), row.ref).run();
+    }
+    if (b.status !== undefined) {
+      const allowed = row.kind === "meeting" ? ["booked", "cancelled"] : ["new", "answered"];
+      if (!allowed.includes(b.status)) throw new Refusal("That status doesn't fit this entry.");
+      await env.DB.prepare("update enquiries set status = ? where ref = ?").bind(b.status, row.ref).run();
+      if (row.kind === "meeting" && b.status === "cancelled" && row.cal_uid && env.CAL_API_KEY) {
+        const r = await fetch(`${calBase(env)}/v2/bookings/${encodeURIComponent(row.cal_uid)}/cancel`, { method: "POST",
+          headers: calHeaders(env, env.CAL_BOOKING_API_VERSION || "2024-08-13"), body: JSON.stringify({ cancellationReason: "Cancelled by Architected Systems" }),
+          signal: AbortSignal.timeout(15000) }).catch(() => null);
+        calCancelled = !!(r && r.ok);
+      }
+    }
+    console.log("admin change", row.ref, JSON.stringify({ status: b.status, notified: b.notified }), "by", who);
+    return json({ ok: true, row: await env.DB.prepare(`select ${COLUMNS} from enquiries where ref = ?`).bind(row.ref).first(), calCancelled });
+  }
+  throw new Refusal("Not found.", 404);
 }

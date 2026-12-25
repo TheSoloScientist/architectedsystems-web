@@ -30,8 +30,16 @@
     "DAYS_AHEAD": "14",
     "MIN_NOTICE_HOURS": "18",
     "CLOSED_DATES": "",
-    "VISITOR_EMAILS": "off"
+    "VISITOR_EMAILS": "off",
+    // Optional booking calendar (DEPLOY.md, "Show your real availability"): your username and the 15-minute event's slug.
+    // Both blank: the times above are offered and each booking comes as an invitation file to add to your calendar.
+    "CAL_USERNAME": "",
+    "CAL_EVENT_SLUG": "",
+    // The owner's lists at /admin (DEPLOY.md, "The owner's page"): your Access team domain and the application's audience tag.
+    // Both blank: the lists stay closed.
+    "CF_ACCESS_TEAM_DOMAIN": "",
+    "CF_ACCESS_AUD": ""
   },
   "observability": { "enabled": true }
-  // Secrets (never in this file): OWNER_INBOX, TURNSTILE_SITE_KEY, TURNSTILE_SECRET, RATE_SALT
+  // Secrets (never in this file): OWNER_INBOX, TURNSTILE_SITE_KEY, TURNSTILE_SECRET, RATE_SALT; optional CAL_API_KEY
 }
