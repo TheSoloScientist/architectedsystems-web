@@ -5,7 +5,7 @@
   "scripts": {
     "build": "python3 build.py --check",
     "dev": "python3 build.py && wrangler dev",
-    "test": "node --test tests/api.test.mjs",
+    "test": "node --test --test-concurrency=1 tests/api.test.mjs tests/admin.test.mjs",
     "deploy": "python3 build.py --check && wrangler deploy"
   },
   "devDependencies": {

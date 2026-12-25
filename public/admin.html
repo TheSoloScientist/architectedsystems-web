@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en-ZA"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Owner's lists · Architected Systems</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/site.css">
+<style>
+body{background:var(--background);color:var(--foreground);margin:0}
+.top{background:#0F172A;color:#F8FAFC;padding:14px 24px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.top b{font-family:Sora,sans-serif;font-size:17px} .top .who{margin-left:auto;color:#94A3B8;font-size:13px}
+.wrapx{max-width:1200px;margin:0 auto;padding:22px 24px 60px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:20px}
+.tile{border:1px solid var(--border);border-radius:16px;padding:14px 16px;background:var(--card)}
+.tile span{display:block;color:var(--muted-foreground);font-size:13px} .tile b{font-family:Sora,sans-serif;font-size:28px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.tabs button{border:1px solid var(--border);background:var(--card);color:var(--foreground);border-radius:999px;padding:8px 14px;font:inherit;cursor:pointer}
+.tabs button[aria-selected=true]{background:#0F172A;color:#F8FAFC;border-color:#0F172A}
+table{width:100%;border-collapse:collapse;font-size:14px;background:var(--card);border:1px solid var(--border);border-radius:16px;overflow:hidden}
+th{text-align:left;font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted-foreground);padding:10px 12px;border-bottom:1px solid var(--border)}
+td{padding:10px 12px;border-bottom:1px solid var(--border);vertical-align:top} tr:last-child td{border-bottom:0}
+td small{display:block;color:var(--muted-foreground)} .msg{max-width:360px;white-space:pre-wrap}
+.pill{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600;background:var(--accent);color:var(--accent-foreground)}
+.pill.done{background:#DCFCE7;color:#166534} .pill.off{background:#F1F5F9;color:#64748B}
+.act{border:1px solid var(--border);background:var(--background);border-radius:10px;padding:6px 10px;font:inherit;font-size:13px;cursor:pointer;margin:2px 4px 2px 0}
+.act:hover{border-color:#C0653A}
+.bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 12px} .bar a{font-size:14px}
+.note{border-radius:14px;padding:12px 14px;background:var(--accent);color:var(--accent-foreground);margin-bottom:16px;font-size:14px}
+.empty{padding:28px;text-align:center;color:var(--muted-foreground)}
+</style></head>
+<body>
+<div class="top"><b>Architected Systems · owner's lists</b><span>Meetings, call-backs, messages and the pilot list from the website</span><span class="who" id="who"></span></div>
+<div class="wrapx">
+  <div id="state" class="note" hidden></div>
+  <div class="tiles" id="tiles"></div>
+  <div class="tabs" role="tablist">
+    <button role="tab" data-k="meeting" aria-selected="true">Meetings</button>
+    <button role="tab" data-k="callback" aria-selected="false">Call-backs</button>
+    <button role="tab" data-k="message" aria-selected="false">Messages</button>
+    <button role="tab" data-k="pilot" aria-selected="false">Pilot list</button>
+  </div>
+  <div class="bar" id="bar"></div>
+  <div id="list"></div>
+</div>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const when = (iso) => iso ? new Date(iso).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+let kind = "meeting", overview = null;
+async function api(path, opts = {}) {
+  const r = await fetch("/api/admin/" + path, { credentials: "same-origin", ...opts, headers: { "content-type": "application/json", ...(opts.headers || {}) } });
+  const b = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(b.error || `Error ${r.status}`);
+  return b;
+}
+function say(text) { const s = $("#state"); s.hidden = !text; s.textContent = text || ""; }
+async function loadOverview() {
+  overview = await api("overview");
+  $("#who").textContent = "Signed in as " + overview.who;
+  const c = overview.counts;
+  $("#tiles").innerHTML = [["Meetings coming up", c.meetings], ["Call-backs to make", c.callbacks], ["Messages to answer", c.messages],
+    ["Privacy requests open", c.privacy], ["On the pilot list", c.pilot], ["Opted out", c.optOuts]]
+    .map(([l, n]) => `<div class="tile"><span>${l}</span><b>${n}</b></div>`).join("");
+}
+function row(r) {
+  const contact = [r.email && `<a href="mailto:${esc(r.email)}">${esc(r.email)}</a>`, r.phone && `<a href="tel:${esc(r.phone.replace(/[^\d+]/g, ""))}">${esc(r.phone)}</a>`].filter(Boolean).join("<br>");
+  const who = `<b>${esc(r.name)}</b><small>${esc(r.company || "")}</small>`;
+  if (kind === "meeting") {
+    const past = r.slot_start && Date.parse(r.slot_start) < Date.now();
+    const st = r.status === "cancelled" ? '<span class="pill off">Cancelled</span>' : past ? '<span class="pill done">Held</span>' : '<span class="pill">Booked</span>';
+    const act = r.status === "booked" && !past ? `<button class="act" data-ref="${r.ref}" data-set="cancelled">Cancel (frees the time)</button>` : "";
+    return `<tr><td>${when(r.slot_start)}<small>${esc(r.ref)}${r.cal_uid ? " · in your calendar" : " · invitation file"}</small></td><td>${who}</td><td>${contact}</td><td class="msg">${esc(r.topic)}${r.message ? "\n" + esc(r.message) : ""}</td><td>${st}<br>${act}</td></tr>`;
+  }
+  if (kind === "pilot") {
+    const told = r.notified_at ? `<span class="pill done">Told ${when(r.notified_at)}</span>` : `<button class="act" data-ref="${r.ref}" data-told="1">Mark told</button>`;
+    return `<tr><td>${when(r.created_at)}<small>${esc(r.ref)}</small></td><td>${who}</td><td>${contact}</td><td>${esc((overview?.pilots.find((p) => p.profession === r.profession) || {}).label || r.profession)}${r.size ? `<small>${r.size} in the office</small>` : ""}</td><td>${told}</td></tr>`;
+  }
+  const done = r.status === "answered";
+  const topic = kind === "callback" ? esc(r.callback_when || "") : (r.topic === "privacy" ? `<span class="pill">Privacy · reply by ${when(new Date(Date.parse(r.created_at) + 30 * 864e5).toISOString())}</span>` : esc(r.topic));
+  return `<tr><td>${when(r.created_at)}<small>${esc(r.ref)} · ${esc(r.page || "")}</small></td><td>${who}</td><td>${contact}</td><td class="msg">${topic}${r.message ? "\n" + esc(r.message) : ""}</td>
+    <td>${done ? '<span class="pill done">Answered</span>' : '<span class="pill">New</span>'}<br><button class="act" data-ref="${r.ref}" data-set="${done ? "new" : "answered"}">${done ? "Mark new" : "Mark answered"}</button></td></tr>`;
+}
+async function loadList() {
+  const heads = { meeting: ["When", "Who", "Contact", "About", "Status"], callback: ["Asked", "Who", "Contact", "When to call", "Status"],
+    message: ["Sent", "Who", "Contact", "Topic and message", "Status"], pilot: ["Joined", "Who", "Contact", "Profession", "Told"] }[kind];
+  $("#bar").innerHTML = kind === "pilot" ? [`<a href="/api/admin/pilot.csv" download>Download the whole list (CSV)</a>`,
+    ...(overview?.pilots || []).map((p) => `<a href="/api/admin/pilot.csv?profession=${encodeURIComponent(p.profession)}" download>${esc(p.label)}: ${p.n} (${p.told} told)</a>`)].join(" · ")
+    : kind === "meeting" ? (overview?.calendar ? "Times come from your booking calendar; a booking there sends the visitor its invitation." : "Each booking's email has an invitation file: add it to your calendar with a video link.") : "";
+  const { rows } = await api("enquiries?kind=" + kind);
+  $("#list").innerHTML = rows.length ? `<table><thead><tr>${heads.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(row).join("")}</tbody></table>` : '<div class="empty">Nothing here yet.</div>';
+}
+document.querySelectorAll("[role=tab]").forEach((b) => b.onclick = () => {
+  kind = b.dataset.k; document.querySelectorAll("[role=tab]").forEach((x) => x.setAttribute("aria-selected", x === b)); loadList().catch((e) => say(e.message));
+});
+$("#list").onclick = async (ev) => {
+  const b = ev.target.closest("button[data-ref]"); if (!b) return;
+  if (b.dataset.set === "cancelled" && !confirm("Cancel this meeting? The time opens again on the website. Tell the visitor yourself.")) return;
+  b.disabled = true;
+  try {
+    const r = await api("enquiries/" + b.dataset.ref, { method: "POST", body: JSON.stringify(b.dataset.told ? { notified: true } : { status: b.dataset.set }) });
+    if (b.dataset.set === "cancelled") say(r.calCancelled ? "Cancelled here and in your booking calendar." : "Cancelled here. Cancel it in your calendar too, and tell the visitor.");
+    await loadOverview(); await loadList();
+  } catch (e) { say(e.message); b.disabled = false; }
+};
+(async () => { try { await loadOverview(); await loadList(); } catch (e) { say(e.message); } })();
+</script>
+</body></html>
